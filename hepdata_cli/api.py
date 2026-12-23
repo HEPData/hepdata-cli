@@ -205,27 +205,40 @@ def download_url(url, download_dir):
         filename = 'HEPData-' + url.split('/')[-1].split("?")[0] + ".json"
     else:
         filename = getFilename_fromCd(response.headers.get('content-disposition'))
-    if filename[0] == '"' and filename[-1] == '"':
+    if not filename:
+        raise ValueError(f"Could not determine filename for URL: {url}")
+    filename = filename.strip()
+    if len(filename) >= 2 and filename[0] == '"' and filename[-1] == '"':
         filename = filename[1:-1]
-    filepath = download_dir + "/" + filename
+    filename = os.path.basename(filename.replace("\\", "/"))
+    if not filename or filename in (".", ".."):
+        raise ValueError(f"Invalid filename for URL {url}: {filename!r}")
+    filepath = os.path.join(download_dir, filename)
     mkdir(os.path.dirname(filepath))
-    open(filepath, 'wb').write(response.content)
+    with open(filepath, 'wb') as f:
+        f.write(response.content)
     if filepath.endswith("tar.gz") or filepath.endswith("tar"):
         tar = None
         try:
             tar = tarfile.open(filepath, "r:gz" if filepath.endswith("tar.gz") else "r:")
-            extract_dir = os.path.abspath(os.path.dirname(filepath))
-            tar.extractall(path=os.path.dirname(filepath))
-            for member in tar.getmembers():
+            extract_dir = os.path.realpath(os.path.dirname(filepath))
+            members = tar.getmembers()
+            file_members = []
+            for member in members:
+                if member.issym() or member.islnk() or not (member.isfile() or member.isdir()):
+                    raise ValueError(f"Unsupported tar member type for {member.name}")
+                target_path = os.path.realpath(os.path.join(extract_dir, member.name))
+                is_inside = os.path.commonpath([extract_dir, target_path]) == extract_dir
+                if not is_inside or (member.isfile() and target_path == extract_dir):
+                    raise ValueError(f"Attempted path traversal for file {member.name}")
                 if member.isfile():
-                    extracted_path = os.path.join(os.path.dirname(filepath), member.name)
-                    abs_extracted_path = os.path.abspath(extracted_path)
-                    if abs_extracted_path.startswith(extract_dir + os.sep) and os.path.exists(abs_extracted_path):
-                        files_downloaded.append(abs_extracted_path)
-                    elif not abs_extracted_path.startswith(extract_dir + os.sep):
-                        raise ValueError(f"Attempted path traversal for file {member.name}")
-                    else:
-                        raise FileNotFoundError(f"Extracted file {member.name} not found")
+                    file_members.append((member, target_path))
+            tar.extractall(path=extract_dir, members=members)
+            for member, target_path in file_members:
+                if os.path.exists(target_path):
+                    files_downloaded.append(target_path)
+                else:
+                    raise FileNotFoundError(f"Extracted file {member.name} not found")
         except Exception as e:
             raise Exception(f"Failed to extract {filepath}: {str(e)}")
         finally:
