@@ -8,6 +8,7 @@ import sys
 import re
 import os
 import errno
+import math
 
 SITE_URL = "https://www.hepdata.net"
 # SITE_URL = "http://localhost:5000"
@@ -46,36 +47,41 @@ class Client(object):
         :return: returns a list of (filtered if 'keyword' is specified) dictionaries for the search matches. If 'ids' is specified it instead returns a list of ids in the format 'format'.
         """
         find_results = []
-        for counter in range(int(max_matches / matches_per_page)):
-            counter += 1
-            response = self._query(query, page=counter, size=matches_per_page)
-            data = response.json()
-            if len(data['results']) == 0:
-                break
-            elif keyword is None and ids is None:
-                # return full list of dictionary
-                find_results += data['results']
-            else:
-                assert ids in [None, "arxiv", "inspire", "hepdata", "id"], "allowed ids are: arxiv, inspire and hepdata"
-                if ids is not None:
-                    if ids == "hepdata":
-                        ids = "id"
-                    keyword = ids
-                # return specific dictionary entry (exact match)
-                if any([keyword in result.keys() for result in data['results']]):
-                    if ids is None:
-                        find_results += [{keyword: result[keyword]} for result in data['results'] if keyword in result.keys()]
-                    else:
-                        find_results += [str(result[keyword]).replace("arXiv:", "") for result in data['results'] if keyword in result.keys()]
-                # return specific dictionary entry (partial match)
-                elif any([any([keyword in key for key in result.keys()]) for result in data['results']]):
-                    if ids is None:
-                        find_results += [{key: result[key] for key in result.keys() if keyword in key} for result in data['results']]
-                    else:
-                        find_results += [[str(result[key]).replace("arXiv:", "") for key in result.keys() if keyword in key][0]
-                                         if len([result[key] for key in result.keys() if keyword in key]) > 0 else "" for result in data['results']]
-            if len(data['results']) < matches_per_page:
-                break
+        if matches_per_page <= 0:
+            raise ValueError("matches_per_page must be positive.")
+        if max_matches > 0:
+            effective_size = min(max_matches, matches_per_page)
+            num_pages = math.ceil(max_matches / effective_size)
+            for counter in range(1, num_pages + 1):
+                response = self._query(query, page=counter, size=effective_size)
+                data = response.json()
+                if len(data['results']) == 0:
+                    break
+                elif keyword is None and ids is None:
+                    # return full list of dictionary
+                    find_results += data['results']
+                else:
+                    assert ids in [None, "arxiv", "inspire", "hepdata", "id"], "allowed ids are: arxiv, inspire and hepdata"
+                    if ids is not None:
+                        if ids == "hepdata":
+                            ids = "id"
+                        keyword = ids
+                    # return specific dictionary entry (exact match)
+                    if any([keyword in result.keys() for result in data['results']]):
+                        if ids is None:
+                            find_results += [{keyword: result[keyword]} for result in data['results'] if keyword in result.keys()]
+                        else:
+                            find_results += [str(result[keyword]).replace("arXiv:", "") for result in data['results'] if keyword in result.keys()]
+                    # return specific dictionary entry (partial match)
+                    elif any([any([keyword in key for key in result.keys()]) for result in data['results']]):
+                        if ids is None:
+                            find_results += [{key: result[key] for key in result.keys() if keyword in key} for result in data['results']]
+                        else:
+                            find_results += [[str(result[key]).replace("arXiv:", "") for key in result.keys() if keyword in key][0]
+                                             if len([result[key] for key in result.keys() if keyword in key]) > 0 else "" for result in data['results']]
+                if len(find_results) >= max_matches or len(data['results']) < effective_size:
+                    break
+            find_results = find_results[:max_matches]
         if ids is None:
             return find_results
         else:
@@ -180,10 +186,10 @@ class Client(object):
 
     def _query(self, query, page, size):
         """Builds the search query passed to hepdata.net."""
-        url = SITE_URL + '/search/?q=' + query + '&format=json&page=' + str(page) + '&size=' + str(size)
-        response = resilient_requests('get', url)
+        params = {'q': query, 'format': 'json', 'page': page, 'size': size}
+        response = resilient_requests('get', SITE_URL + '/search/', params=params)
         if self.verbose is True:
-            print('Looking up: ' + url)
+            print(f'Looking up: {response.url}')
         return response
 
 
