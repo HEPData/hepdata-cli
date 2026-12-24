@@ -42,7 +42,6 @@ class TimeoutHTTPAdapter(HTTPAdapter):
 
 retry_strategy = Retry(total=TOTAL_RETRIES,
                        backoff_factor=2,
-                       backoff_jitter=60,
                        status_forcelist=[429, 500, 502, 503, 504],
                        allowed_methods=["GET", "POST"])
 adapter = TimeoutHTTPAdapter(max_retries=retry_strategy)
