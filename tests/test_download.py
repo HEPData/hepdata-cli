@@ -51,8 +51,8 @@ test_api_download_arguments = [
 test_api_find_download_arguments = [
     ("json", "hepdata", str),
     ("csv",  "inspire", list),
-    ("json", "inspire", set),
-    ("csv",  "hepdata",   tuple),
+    ("yaml", "inspire", set),
+    ("yoda",  "hepdata",   tuple),
 ]
 
 test_cli_download_arguments = [
@@ -117,7 +117,7 @@ def test_tar_unpack(files_raises):
         filename = 'test.txt'
         real_exists = os.path.exists
         def mock_exists(path):
-            if path.endswith(filename):
+            if str(path).endswith(filename):
                 return False
             return real_exists(path)
         exists_patcher = patch('os.path.exists', mock_exists)
