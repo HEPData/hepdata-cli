@@ -23,8 +23,7 @@ def test_api_fetch_names(id_list, ids):
     client = Client(verbose=True)
     lnames = client.fetch_names(" ".join(id_list), ids)
     assert(type(lnames) is list)
-    if len(lnames) > 0:
-        assert(all(type(names) is list for names in lnames))
+    assert lnames == [['Table 1', 'Table 2'] for _ in id_list]
 
 
 # cli testing
