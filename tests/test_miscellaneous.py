@@ -8,7 +8,8 @@ import hepdata_cli.api as api
 from hepdata_cli.api import is_downloadable, getFilename_fromCd
 
 
-def test_is_downloadable():
+def test_is_downloadable(hepdata_mock):
+    hepdata_mock.head('https://www.google.com/', headers={'content-type': 'text/html'})
     assert is_downloadable("https://www.google.com/") is False
 
 
