@@ -36,11 +36,11 @@ jobs:
         pip install -e '.[tests]'
         hepdata-cli --help
     - name: Run tests
-      if: startsWith(matrix.python-version, '3.12')
+      if: startsWith(matrix.python-version, '3.14')
       run: |
         pytest --cov=hepdata_cli
     - name: Run coveralls
-      if: startsWith(matrix.python-version, '3.12')
+      if: startsWith(matrix.python-version, '3.14')
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         COVERALLS_SERVICE_NAME: github
