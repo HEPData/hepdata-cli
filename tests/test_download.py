@@ -51,8 +51,8 @@ test_api_download_arguments = [
 test_api_find_download_arguments = [
     ("json", "hepdata", str),
     ("csv",  "inspire", list),
-    ("json", "inspire", set),
-    ("csv",  "hepdata",   tuple),
+    ("yaml", "inspire", set),
+    ("yoda",  "hepdata",   tuple),
 ]
 
 test_cli_download_arguments = [
