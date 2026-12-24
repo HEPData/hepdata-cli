@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import io
 import pytest
 import os
 import shutil
@@ -113,6 +114,7 @@ def test_tar_unpack(files_raises):
     """
     filename = files_raises["file"]
     raises = files_raises["raises"]
+    exists_patcher = None
     if filename is None:  # To hit FileNotFoundError branch
         filename = 'test.txt'
         real_exists = os.path.exists
@@ -164,7 +166,111 @@ def test_tar_unpack(files_raises):
                     with open(f, 'rb') as fr:
                         assert fr.read() == b"Hello, World!"
         finally:
-            exists_patcher.stop() if filename is None else None
+            if exists_patcher is not None:
+                exists_patcher.stop()
             if os.path.exists(tar_path):
                 os.remove(tar_path)
             cleanup(test_download_dir)
+
+
+def test_tar_unpack_rejects_traversal_before_extraction(tmp_path):
+    dl_dir = tmp_path / "downloads"
+    escaped = tmp_path / "escaped.txt"
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        info = tarfile.TarInfo(name="../escaped.txt")
+        payload = b"escaped"
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+
+    with patch('hepdata_cli.api.is_downloadable', return_value=True), \
+         patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.content = buf.getvalue()
+        mock_requests.return_value.headers = {'content-disposition': 'filename=archive.tar.gz'}
+
+        with pytest.raises(Exception, match="Attempted path traversal"):
+            download_url('https://example.com/archive.tar.gz', str(dl_dir))
+
+    assert not escaped.exists()
+    assert not (dl_dir / "archive.tar.gz").exists()
+
+
+def test_tar_unpack_rejects_symlink_and_hardlink(tmp_path):
+    dl_dir = tmp_path / "downloads"
+
+    # Symlink pointing outside extract_dir followed by a file through that symlink
+    sym_buf = io.BytesIO()
+    with tarfile.open(fileobj=sym_buf, mode="w:gz") as tf:
+        link = tarfile.TarInfo(name="escape_link")
+        link.type = tarfile.SYMTYPE
+        link.linkname = str(tmp_path)
+        tf.addfile(link)
+
+        payload = b"through symlink"
+        file_info = tarfile.TarInfo(name="escape_link/pwn.txt")
+        file_info.size = len(payload)
+        tf.addfile(file_info, io.BytesIO(payload))
+
+    with patch('hepdata_cli.api.is_downloadable', return_value=True), \
+         patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.content = sym_buf.getvalue()
+        mock_requests.return_value.headers = {'content-disposition': 'filename=sym.tar.gz'}
+
+        with pytest.raises(Exception, match="Unsupported tar member type"):
+            download_url('https://example.com/sym.tar.gz', str(dl_dir))
+
+    assert not (tmp_path / "pwn.txt").exists()
+    assert not (dl_dir / "escape_link").exists()
+
+    # Hardlink entry
+    lnk_buf = io.BytesIO()
+    with tarfile.open(fileobj=lnk_buf, mode="w:gz") as tf:
+        hlink = tarfile.TarInfo(name="hardlink.txt")
+        hlink.type = tarfile.LNKTYPE
+        hlink.linkname = "../outside.txt"
+        tf.addfile(hlink)
+
+    with patch('hepdata_cli.api.is_downloadable', return_value=True), \
+         patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.content = lnk_buf.getvalue()
+        mock_requests.return_value.headers = {'content-disposition': 'filename=lnk.tar.gz'}
+
+        with pytest.raises(Exception, match="Unsupported tar member type"):
+            download_url('https://example.com/lnk.tar.gz', str(dl_dir))
+
+    assert not (dl_dir / "hardlink.txt").exists()
+
+
+def test_download_url_content_disposition_sanitization(tmp_path):
+    dl_dir = tmp_path / "downloads"
+
+    # Missing Content-Disposition filename raises ValueError instead of TypeError
+    with patch('hepdata_cli.api.is_downloadable', return_value=True), \
+         patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.content = b"data"
+        mock_requests.return_value.headers = {}
+
+        with pytest.raises(ValueError, match="Could not determine filename"):
+            download_url('https://example.com/file', str(dl_dir))
+
+    # Dot-segment filename ("..") raises ValueError
+    with patch('hepdata_cli.api.is_downloadable', return_value=True), \
+         patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.content = b"data"
+        mock_requests.return_value.headers = {'content-disposition': 'filename=".."'}
+
+        with pytest.raises(ValueError, match="Invalid filename"):
+            download_url('https://example.com/file', str(dl_dir))
+
+    # Directory components in Content-Disposition are stripped to basename inside download_dir
+    with patch('hepdata_cli.api.is_downloadable', return_value=True), \
+         patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.content = b"safe-content"
+        mock_requests.return_value.headers = {'content-disposition': 'filename="../../table.csv"'}
+
+        files = download_url('https://example.com/file', str(dl_dir))
+
+    assert files == [os.path.join(str(dl_dir), "table.csv")]
+    assert (dl_dir / "table.csv").read_bytes() == b"safe-content"
+    assert not (tmp_path / "table.csv").exists()
