@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 
 import io
+import json
 import pytest
 import os
 import shutil
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 from click.testing import CliRunner
 
-from hepdata_cli.api import Client, download_url, mkdir
+from hepdata_cli.api import SITE_URL, Client, download_url, mkdir
 from hepdata_cli.cli import cli
 
 
@@ -79,6 +80,22 @@ def test_api_download(id_list, file_format, ids, table):
     assert len(os.listdir(test_download_dir)) == 0
     client = Client(verbose=True)
     download_and_test(client, id_list, file_format, ids, table, test_download_dir)
+
+def test_download_table_json_redirect(hepdata_mock, tmp_path):
+    """The table data endpoint returns inline JSON without Content-Disposition."""
+    client = Client()
+    for table, data_id in [('Table1', 101), ('Table2', 102)]:
+        data_url = f'{SITE_URL}/record/data/61434/{data_id}/1/'
+        hepdata_mock.get(f'{SITE_URL}/download/table/61434/{table}/1/json',
+                         status_code=302, headers={'Location': data_url})
+        hepdata_mock.get(data_url, json={'name': table}, headers={'Content-Type': 'application/json'})
+
+        files = client.download(['61434'], 'json', 'hepdata', table, str(tmp_path))
+        assert files == {'61434': [str(tmp_path / f'HEPData-61434-v1-{data_id}.json')]}
+
+    assert json.loads((tmp_path / 'HEPData-61434-v1-101.json').read_text())['name'] == 'Table1'
+    assert json.loads((tmp_path / 'HEPData-61434-v1-102.json').read_text())['name'] == 'Table2'
+
 
 @pytest.mark.parametrize("file_format, ids, format", test_api_find_download_arguments)
 def test_api_find_download(file_format, ids, format):
