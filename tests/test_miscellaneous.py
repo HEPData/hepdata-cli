@@ -62,6 +62,7 @@ def test_mkdir_raises_on_other_os_error(monkeypatch, tmp_path):
 
 def test_download_url_strips_quotes_from_filename(monkeypatch, tmp_path):
     response = type('Response', (), {
+        'url': 'https://downloads.example.test/file.txt',
         'headers': {'content-disposition': 'attachment; filename="quoted name.txt"'},
         'content': b'mocked content',
     })()
@@ -83,6 +84,7 @@ def test_download_url_rejects_archive_path_traversal(monkeypatch, tmp_path):
         tar.addfile(info, io.BytesIO(content))
 
     response = type('Response', (), {
+        'url': 'https://downloads.example.test/test.tar.gz',
         'headers': {'content-disposition': 'attachment; filename=test.tar.gz'},
         'content': archive.getvalue(),
     })()

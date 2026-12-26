@@ -81,20 +81,53 @@ def test_api_download(id_list, file_format, ids, table):
     client = Client(verbose=True)
     download_and_test(client, id_list, file_format, ids, table, test_download_dir)
 
-def test_download_table_json_redirect(hepdata_mock, tmp_path):
+
+@pytest.fixture
+def table_json_redirects(hepdata_mock):
     """The table data endpoint returns inline JSON without Content-Disposition."""
-    client = Client()
-    for table, data_id in [('Table1', 101), ('Table2', 102)]:
+    tables = {'Table1': 101, 'Table2': 102}
+    for table, data_id in tables.items():
         data_url = f'{SITE_URL}/record/data/61434/{data_id}/1/'
         hepdata_mock.get(f'{SITE_URL}/download/table/61434/{table}/1/json',
                          status_code=302, headers={'Location': data_url})
         hepdata_mock.get(data_url, json={'name': table}, headers={'Content-Type': 'application/json'})
+    return tables
 
+
+def test_download_table_json_redirect(table_json_redirects, tmp_path):
+    client = Client()
+    for table, data_id in table_json_redirects.items():
         files = client.download(['61434'], 'json', 'hepdata', table, str(tmp_path))
         assert files == {'61434': [str(tmp_path / f'HEPData-61434-v1-{data_id}.json')]}
 
     assert json.loads((tmp_path / 'HEPData-61434-v1-101.json').read_text())['name'] == 'Table1'
     assert json.loads((tmp_path / 'HEPData-61434-v1-102.json').read_text())['name'] == 'Table2'
+
+
+@pytest.mark.parametrize('path', [
+    '/download/table/61434/{table}/1/json',
+    '/record/61434?format=json&table={table}',
+])
+def test_download_url_table_json_redirect(path, table_json_redirects, tmp_path):
+    files = {table: download_url(SITE_URL + path.format(table=table), str(tmp_path))
+             for table in table_json_redirects}
+
+    for table, data_id in table_json_redirects.items():
+        expected = tmp_path / f'HEPData-61434-v1-{data_id}.json'
+        assert files[table] == [str(expected)]
+        assert json.loads(expected.read_text())['name'] == table
+
+
+def test_download_url_record_json_redirect(hepdata_mock, tmp_path):
+    url = f'{SITE_URL}/record/ins1222326?format=json'
+    hepdata_mock.get(url, status_code=302, headers={'Location': f'{SITE_URL}/record/73322?format=json'})
+
+    assert download_url(url, str(tmp_path)) == [str(tmp_path / 'HEPData-ins1222326.json')]
+
+
+def test_download_url_attachment_redirect(tmp_path):
+    url = f'{SITE_URL}/record/61434?format=csv&table=Table1'
+    assert download_url(url, str(tmp_path)) == [str(tmp_path / 'HEPData-61434-table.csv')]
 
 
 @pytest.mark.parametrize("file_format, ids, format", test_api_find_download_arguments)
@@ -167,6 +200,7 @@ def test_tar_unpack(files_raises):
          patch('hepdata_cli.api.getFilename_fromCd', return_value='test.tar.gz'):
 
         mock_response = mock_requests.return_value
+        mock_response.url = 'http://example.com/test.tar.gz'
         mock_response.content = open(tar_path, 'rb').read()
         mock_response.headers = {'content-disposition': 'filename=test.tar.gz'}
 
@@ -203,6 +237,7 @@ def test_tar_unpack_rejects_traversal_before_extraction(tmp_path):
 
     with patch('hepdata_cli.api.is_downloadable', return_value=True), \
          patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.url = 'https://example.com/archive.tar.gz'
         mock_requests.return_value.content = buf.getvalue()
         mock_requests.return_value.headers = {'content-disposition': 'filename=archive.tar.gz'}
 
@@ -231,6 +266,7 @@ def test_tar_unpack_rejects_symlink_and_hardlink(tmp_path):
 
     with patch('hepdata_cli.api.is_downloadable', return_value=True), \
          patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.url = 'https://example.com/sym.tar.gz'
         mock_requests.return_value.content = sym_buf.getvalue()
         mock_requests.return_value.headers = {'content-disposition': 'filename=sym.tar.gz'}
 
@@ -250,6 +286,7 @@ def test_tar_unpack_rejects_symlink_and_hardlink(tmp_path):
 
     with patch('hepdata_cli.api.is_downloadable', return_value=True), \
          patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.url = 'https://example.com/lnk.tar.gz'
         mock_requests.return_value.content = lnk_buf.getvalue()
         mock_requests.return_value.headers = {'content-disposition': 'filename=lnk.tar.gz'}
 
@@ -265,6 +302,7 @@ def test_download_url_content_disposition_sanitization(tmp_path):
     # Missing Content-Disposition filename raises ValueError instead of TypeError
     with patch('hepdata_cli.api.is_downloadable', return_value=True), \
          patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.url = 'https://example.com/file'
         mock_requests.return_value.content = b"data"
         mock_requests.return_value.headers = {}
 
@@ -274,6 +312,7 @@ def test_download_url_content_disposition_sanitization(tmp_path):
     # Dot-segment filename ("..") raises ValueError
     with patch('hepdata_cli.api.is_downloadable', return_value=True), \
          patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.url = 'https://example.com/file'
         mock_requests.return_value.content = b"data"
         mock_requests.return_value.headers = {'content-disposition': 'filename=".."'}
 
@@ -283,6 +322,7 @@ def test_download_url_content_disposition_sanitization(tmp_path):
     # Directory components in Content-Disposition are stripped to basename inside download_dir
     with patch('hepdata_cli.api.is_downloadable', return_value=True), \
          patch('hepdata_cli.api.resilient_requests') as mock_requests:
+        mock_requests.return_value.url = 'https://example.com/file'
         mock_requests.return_value.content = b"safe-content"
         mock_requests.return_value.headers = {'content-disposition': 'filename="../../table.csv"'}
 

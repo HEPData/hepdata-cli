@@ -209,7 +209,7 @@ def download_url(url, download_dir):
     assert is_downloadable(url), "Given url is not downloadable: {}".format(url)
     response = resilient_requests('get', url, allow_redirects=True)
     # Table JSON redirects to an inline response with no attachment filename.
-    table = re.fullmatch(r'/record/data/(\d+)/(\d+)/(\d+)/?', urlsplit(url).path)
+    table = re.fullmatch(r'/record/data/(\d+)/(\d+)/(\d+)/?', urlsplit(response.url).path)
     if table:
         record_id, table_id, version = table.groups()
         filename = f'HEPData-{record_id}-v{version}-{table_id}.json'
