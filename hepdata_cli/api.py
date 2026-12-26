@@ -9,6 +9,7 @@ import re
 import os
 import errno
 import math
+from urllib.parse import urlsplit
 
 SITE_URL = "https://www.hepdata.net"
 # SITE_URL = "http://localhost:5000"
@@ -207,7 +208,12 @@ def download_url(url, download_dir):
     files_downloaded = []
     assert is_downloadable(url), "Given url is not downloadable: {}".format(url)
     response = resilient_requests('get', url, allow_redirects=True)
-    if url[-4:] == 'json':
+    # Table JSON redirects to an inline response with no attachment filename.
+    table = re.fullmatch(r'/record/data/(\d+)/(\d+)/(\d+)/?', urlsplit(response.url).path)
+    if table:
+        record_id, table_id, version = table.groups()
+        filename = f'HEPData-{record_id}-v{version}-{table_id}.json'
+    elif url[-4:] == 'json':
         filename = 'HEPData-' + url.split('/')[-1].split("?")[0] + ".json"
     else:
         filename = getFilename_fromCd(response.headers.get('content-disposition'))
