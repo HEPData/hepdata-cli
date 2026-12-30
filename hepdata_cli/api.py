@@ -9,7 +9,8 @@ import re
 import os
 import errno
 import math
-from urllib.parse import urlsplit
+from functools import partial
+from urllib.parse import unquote, urlsplit
 
 SITE_URL = "https://www.hepdata.net"
 # SITE_URL = "http://localhost:5000"
@@ -18,6 +19,22 @@ UPLOAD_MAX_SIZE = 52000000  # Upload limit in bytes
 ALLOWED_FORMATS = ['csv', 'root', 'yaml', 'yoda', 'yoda1', 'yoda.h5', 'json']
 
 MAX_MATCHES, MATCHES_PER_PAGE = (10000, 10) if "pytest" not in sys.modules else (144, 12)
+
+
+def _fix_table_redirect(table_name, response, **kwargs):
+    """Correct HEPData's extra percent escaping before requests follows the redirect."""
+    if not response.is_redirect:
+        return
+    location = urlsplit(response.headers['Location'])
+    match = re.fullmatch(r'(/download/table/[^/]+/)(.+)(/\d+/[^/]+)', location.path)
+    if not match:
+        return
+    prefix, name, suffix = match.groups()
+    # A literal "%25" also appears as "%2525" in a correctly encoded URL.
+    # Only undo an extra escape when the result matches the requested table.
+    corrected = name.replace('%2525', '%25')
+    if corrected != name and unquote(corrected) == table_name:
+        response.headers['Location'] = location._replace(path=prefix + corrected + suffix).geturl()
 
 
 class Client(object):
@@ -178,11 +195,13 @@ class Client(object):
             params = {'format': file_format}
         else:
             params = {'format': file_format, 'table': table_name}
+        hooks = {}
+        if table_name and '%' in table_name:
+            hooks['response'] = partial(_fix_table_redirect, table_name)
         url_mapping = {}
         for id_entry in id_list:
-            url = resilient_requests('get', SITE_URL + '/record/' + ('ins' if ids == 'inspire' else '') + id_entry, params=params).url.replace('%2525', '%25')
-            url_mapping[id_entry] = url
-        # TODO: Investigate root cause of double URL encoding (https://github.com/HEPData/hepdata-cli/issues/8).
+            record_url = SITE_URL + '/record/' + ('ins' if ids == 'inspire' else '') + id_entry
+            url_mapping[id_entry] = resilient_requests('get', record_url, params=params, hooks=hooks).url
         return url_mapping
 
     def _query(self, query, page, size):

@@ -82,6 +82,42 @@ def test_api_download(id_list, file_format, ids, table):
     download_and_test(client, id_list, file_format, ids, table, test_download_dir)
 
 
+@pytest.mark.parametrize('table, redirected, expected', [
+    ('95% CL', '95%2525%20CL', '95%25%20CL'),
+    ('95% CL', '95%25%20CL', '95%25%20CL'),
+    ('literal %25', 'literal%20%2525', 'literal%20%2525'),
+    ('literal %25', 'literal%20%252525', 'literal%20%2525'),
+    ('A/B 10% + 20%', 'A/B%2010%2525%20+%2020%2525', 'A/B%2010%25%20+%2020%25'),
+])
+def test_table_redirect_encoding(hepdata_mock, tmp_path, table, redirected, expected):
+    path = '/download/table/ins2862529/{}/1/csv'
+    hepdata_mock.get(SITE_URL + '/record/ins2862529', status_code=302,
+                     headers={'Location': path.format(redirected)})
+    if redirected != expected:
+        # A correction after following the redirect would be too late.
+        hepdata_mock.get(SITE_URL + path.format(redirected), status_code=404)
+
+    files = Client().download(['2862529'], 'csv', 'inspire', table, str(tmp_path))
+
+    assert files['2862529'] == [str(tmp_path / 'HEPData-ins2862529-table.csv')]
+    downloads = [r.url for r in hepdata_mock.request_history if '/download/' in r.url]
+    assert downloads
+    assert set(downloads) == {SITE_URL + path.format(expected)}
+
+
+def test_percent_table_redirect_preserves_final_json_url(hepdata_mock, tmp_path):
+    table_url = SITE_URL + '/download/table/61434/95%25/1/json'
+    data_url = SITE_URL + '/record/data/61434/101/1/?label=%2525'
+    hepdata_mock.get(SITE_URL + '/record/61434', status_code=302, headers={'Location': table_url})
+    hepdata_mock.get(table_url, status_code=302, headers={'Location': data_url})
+    hepdata_mock.get(data_url, json={'name': '95%'})
+
+    Client().download(['61434'], 'json', 'hepdata', '95%', str(tmp_path))
+
+    assert hepdata_mock.last_request.url == data_url
+    assert json.loads((tmp_path / 'HEPData-61434-v1-101.json').read_text()) == {'name': '95%'}
+
+
 @pytest.fixture
 def table_json_redirects(hepdata_mock):
     """The table data endpoint returns inline JSON without Content-Disposition."""
