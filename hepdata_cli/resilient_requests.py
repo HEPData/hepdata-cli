@@ -57,10 +57,12 @@ def expanded_raise_for_status(res):
         res.raise_for_status()
     except HTTPError as e:
         try:
-            raise HTTPError('{}\nReason: {}'.format(str(e), res.json()['message']))
+            data = res.json()
         except ValueError:
-            raise e
-    return
+            data = None
+        if isinstance(data, dict) and data.get('message'):
+            raise HTTPError(f"{e}\nReason: {data['message']}", response=res) from e
+        raise
 
 
 def resilient_requests(func, *args, **kwargs):
